@@ -1,0 +1,284 @@
+---
+title: "cienciadedados"
+author: "pedro migon"
+date: "2025-10-03"
+output: html_document
+---
+
+Usei duas bases, a primeira contém a taxa de analfabetismo por cor/raça no município do Rio de Janeiro, referente ao ano de 2000, enquanto a segunda apresenta a proporção da população com renda inferior a meio salário mínimo, também por cor/raça e referente ao mesmo período e no Rio de Janeiro. Ambos os conjuntos de dados são provenientes de registros oficiais e pesquisas populacionais compiladas pelo DATASUS.
+
+Obs: Referências
+
+Bases de dados:
+
+DATASUS – Indicadores socioeconômicos e de saúde do Brasil. Disponível em: http://www2.datasus.gov.br
+
+IBGE – Censo Demográfico 2000. Disponível em: https://www.ibge.gov.br
+
+Repositórios e pacotes de terceiros utilizados no código:
+
+tidyverse (R package) – https://www.tidyverse.org
+
+ggplot2 (R package) – https://ggplot2.tidyverse.org
+
+fmsb (R package para gráficos de radar) – https://cran.r-project.org/package=fmsb
+
+scales (R package para transparência e cores) – https://cran.r-project.org/package=scales
+
+Prompts utilizados para auxiliar na análise e limpeza dos dados:
+
+Ajuda com os erros dos códigos e com transformação de tabelas de formato wide para long (tidy). Exemplo de um prompt da conversa: Error in (function (s, units = "user", cex = NULL, font = NULL, vfont = NULL, : plot.new has not been called yet. (Apenas colei a mensagem do erro no chat).
+
+xxxxxx
+
+Primeiro, é necessário limpar os dados. Li os arquivos CSV do IBGE pulando as 3 linhas de cabeçalho e usando ponto e vírgula como separador. Depois, limpei os dados: transformei os `...` em `NA`, corrigi os nomes com acentos e tirei as aspas.
+
+```{r}
+
+library(tidyverse)
+
+# Ler os arquivos CSV com encoding correto
+pobre <- read.csv("ibge_censo_cnv_pobre180834179_218_8_193.csv",
+                  skip = 3, sep = ";", stringsAsFactors = FALSE,
+                  fileEncoding = "UTF-8")  # tente "latin1" se UTF-8 não funcionar
+
+analfabetismo <- read.csv("ibge_censo_cnv_a180916179_218_8_193.csv",
+                          skip = 3, sep = ";", stringsAsFactors = FALSE,
+                          fileEncoding = "UTF-8")  # ou "latin1"
+
+
+# Função para limpar nomes e primeira coluna
+corrigir_raça <- function(df) {
+  # Remover aspas de todas as colunas
+  df <- df %>% mutate(across(everything(), ~str_remove_all(., '"')))
+  
+  # Corrigir primeira coluna (Cor/Raça) e normalizar acentos
+  df[[1]] <- df[[1]] %>%
+    str_replace_all("Ã§", "ç") %>%
+    str_replace_all("Ã­", "í") %>%
+    str_replace_all("Ã£", "ã") %>%
+    str_replace_all("Ãª", "ê") %>%
+    str_replace_all("Ã³", "ó") %>%
+    str_squish()
+  
+  # Corrigir o nome da coluna
+  colnames(df)[1] <- "Cor/Raça"
+  
+  return(df)
+}
+
+# Aplicar correção
+pobre <- corrigir_raça(pobre)
+analfabetismo <- corrigir_raça(analfabetismo)
+
+library(tidyverse)
+
+# Função para corrigir nomes das colunas e primeira coluna
+corrigir_nomes_colunas <- function(df) {
+  # Corrigir primeira coluna (Cor/Raça)
+  df[[1]] <- df[[1]] %>%
+    str_replace_all('Ã§', 'ç') %>%
+    str_replace_all('Ã­', 'í') %>%
+    str_replace_all('Ã£', 'ã') %>%
+    str_replace_all('Ãª', 'ê') %>%
+    str_replace_all('Ã³', 'ó') %>%
+    str_remove_all('"') %>%
+    str_squish()
+  
+  # Corrigir nomes das colunas
+  colnames(df) <- colnames(df) %>%
+    str_replace_all('Ã§', 'ç') %>%
+    str_replace_all('Ã­', 'í') %>%
+    str_replace_all('Ã£', 'ã') %>%
+    str_replace_all('Ãª', 'ê') %>%
+    str_replace_all('Ã³', 'ó') %>%
+    str_remove_all('"') %>%
+    str_squish()
+  
+  # Garantir nome da primeira coluna
+  colnames(df)[1] <- "Cor/Raça"
+  
+  return(df)
+}
+
+# Aplicar limpeza
+pobre <- corrigir_nomes_colunas(pobre)
+analfabetismo <- corrigir_nomes_colunas(analfabetismo)
+
+head(pobre)
+head(analfabetismo)
+
+
+```
+Agora vou retirar a coluna total das duas:
+
+```{r}
+# Remover coluna Total se existir
+if("Total" %in% colnames(pobre)) {
+  pobre <- pobre %>% select(-Total)
+}
+
+if("Total" %in% colnames(analfabetismo)) {
+  analfabetismo <- analfabetismo %>% select(-Total)
+}
+
+# Conferir
+head(pobre)
+head(analfabetismo)
+```
+
+Agora vou juntar as duas bases:
+
+```{r}
+library(dplyr)
+# Transformar tabela wide em long para pobreza
+pobre_long <- pobre %>%
+  pivot_longer(cols = -`Cor/Raça`,
+               names_to = "Cor/Raça_Coluna",
+               values_to = "Baixa_Renda") %>%
+  mutate(Baixa_Renda = na_if(Baixa_Renda, "..."))
+
+# Transformar tabela wide em long para analfabetismo
+analfab_long <- analfabetismo %>%
+  pivot_longer(cols = -`Cor/Raça`,
+               names_to = "Cor/Raça_Coluna",
+               values_to = "Analfabetismo") %>%
+  mutate(Analfabetismo = na_if(Analfabetismo, "..."))
+
+# Juntar as duas bases
+dados_tidy <- left_join(pobre_long, analfab_long, 
+                        by = c("Cor/Raça", "Cor/Raça_Coluna"))
+
+# Selecionar apenas os valores correspondentes da linha e coluna (diagonal)
+dados_final <- dados_tidy %>%
+  filter(`Cor/Raça` == `Cor/Raça_Coluna`) %>%
+  select(`Cor/Raça`, Baixa_Renda, Analfabetismo)
+
+# Corrigir vírgula decimal e converter para numeric
+dados_final <- dados_final %>%
+  mutate(
+    Baixa_Renda = as.numeric(str_replace(Baixa_Renda, ",", ".")),
+    Analfabetismo = as.numeric(str_replace(Analfabetismo, ",", "."))
+  )
+
+
+# Converter os valores de character para numeric
+dados_final <- dados_final %>%
+  mutate(
+    Baixa_Renda = as.numeric(Baixa_Renda),
+    Analfabetismo = as.numeric(Analfabetismo)
+  )
+
+# Conferir
+dados_final
+
+```
+
+Acima selecionei apenas os valores “da diagonal” da tabela tidy, ou seja, os casos em que a cor/raça da linha é a mesma da coluna, porque nesses casos os números representam diretamente a própria cor/raça. Depois, converti os valores de `character` para `numeric` para poder analisar ou plotar.
+
+```{r}
+library(ggplot2)
+library(tidyr)
+
+# Transformar em long para plot
+dados_plot <- dados_final %>%
+  pivot_longer(cols = c(Baixa_Renda, Analfabetismo),
+               names_to = "Indicador",
+               values_to = "Valor")
+
+ggplot(dados_plot, aes(x = `Cor/Raça`, y = Valor, fill = Indicador)) +
+  geom_col(position = "dodge") +
+  labs(y = "Percentual (%)", x = "Cor/Raça",
+       title = "Baixa Renda e Analfabetismo por Cor/Raça") +
+  theme_minimal()
+``` 
+Esse gráfico mostra, para cada cor/raça da população, a comparação entre a porcentagem de pessoas com baixa renda e a porcentagem de pessoas com analfabetismo. As barras lado a lado permitem visualizar rapidamente quais grupos têm maiores proporções em cada indicador.
+
+```{r}
+
+library(ggplot2)
+
+ggplot(dados_final, aes(x = `Cor/Raça`, y = Baixa_Renda)) +
+  geom_point(size = 4, color = "steelblue") +
+  geom_text(aes(label = Baixa_Renda), vjust = -1.2, size = 3) +
+  geom_point(aes(y = Analfabetismo), size = 4, color = "tomato") +
+  geom_text(aes(y = Analfabetismo, label = Analfabetismo), vjust = -1.2, size = 3) +
+  labs(x = "Cor/Raça", y = "Percentual (%)",
+       title = "Comparação de Baixa Renda (azul) e Analfabetismo por Cor/Raça (laranja)") +
+  theme_minimal() +
+  scale_y_continuous(limits = c(0, max(dados_final$Baixa_Renda, dados_final$Analfabetismo) + 10))
+
+```
+Esse gráfico mostra os percentuais de baixa renda e de analfabetismo para cada cor/raça. Cada ponto representa um indicador, e os labels permitem ver exatamente os valores. Comparado ao gráfico de barras, ele facilita a leitura e a comparação entre os grupos. Ele mostra que cores/raças com maior proporção de baixa renda (azul) tendem a ter também mais analfabetismo (laranja), como nos grupos Preta e Parda. Isso fica mais claro no próximo gráfico.
+
+```{r}
+library(ggplot2)
+library(tidyr)
+
+ggplot(dados_final, aes(x = Baixa_Renda, y = Analfabetismo, label = `Cor/Raça`)) +
+  geom_point(size = 4, color = "steelblue") +
+  geom_text(vjust = -1.2, size = 3) +
+  geom_smooth(method = "lm", se = FALSE, color = "darkred", linetype = "dashed") +
+  labs(x = "Percentual com Baixa Renda (%)",
+       y = "Percentual de Analfabetismo (%)",
+       title = "Relação entre Baixa Renda e Analfabetismo por Cor/Raça") +
+  theme_minimal()
+```
+
+A linha crescente indica que há uma relação positiva entre baixa renda e analfabetismo: grupos com maior percentual de pessoas com baixa renda tendem a ter também mais analfabetismo. Por exemplo, os grupos Preta e Parda aparecem no topo da linha, mostrando valores altos em ambos os indicadores, enquanto Branca e Amarela estão na parte inferior, com menor proporção de baixa renda e analfabetismo. Porém, essa linha indica apenas uma associação entre baixa renda e analfabetismo, mas não prova causalidade entre os dois indicadores.
+
+Glossário:
+Cor/Raça: Cor ou raça da população, incluindo Branca, Preta, Amarela, Parda, Indígena e Sem declaração.
+
+Baixa_Renda: Percentual da população de cada grupo racial com renda inferior a meio salário mínimo.
+
+Analfabetismo: Percentual da população de cada grupo racial que é analfabeta.
+
+Indicador: Nome do indicador ao transformar os dados em formato long, podendo ser “Baixa_Renda” ou “Analfabetismo”.
+
+Valor: Valor percentual correspondente ao indicador na tabela tidy/long.
+
+Cor/Raça_Coluna: Variável usada temporariamente para indicar a cor/raça da coluna original antes de filtrar apenas os valores da diagonal.
+
+
+Como reproduzir
+
+1. Ambiente e pacotes:
+
+R versão >= 4.3.0
+
+Pacotes necessários:
+
+install.packages(c("tidyverse", "ggplot2", "fmsb", "scales"))
+library(tidyverse)
+library(ggplot2)
+library(fmsb)
+library(scales)
+
+
+2. Passos para rodar o código:
+
+Coloque os arquivos CSV (ibge_censo_cnv_pobre180834179_218_8_193.csv e ibge_censo_cnv_a180916179_218_8_193.csv) na mesma pasta do script ou notebook.
+
+Carregue e limpe os dados usando as funções fornecidas (corrigir_raça() e corrigir_nomes_colunas()).
+
+Remova a coluna “Total” de cada base, se existir.
+
+Transforme as tabelas de formato wide para long (tidy) usando pivot_longer().
+
+Selecione apenas os valores da diagonal para cada cor/raça.
+
+Converta os valores de character para numeric.
+
+Gere as visualizações usando ggplot2 ou fmsb (barras lado a lado, pontos com labels, radar e scatter com linha de tendência).
+
+3. Knit/Render:
+
+Abra o R Markdown (.Rmd) no RStudio.
+
+Clique em Knit para gerar o HTML.
+
+Certifique-se de que todos os pacotes estão instalados e os arquivos CSV estão na pasta correta
+
+Obs: referências e IA no começo.
+
